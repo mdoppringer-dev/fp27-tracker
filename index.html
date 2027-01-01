@@ -1140,10 +1140,11 @@
       const attempts = [
         () => tryInteraction("gemini-4-hydrogen"),
         () => tryInteraction("gemini-2.5-flash"),
-        () => tryGenerateContent("gemini-2.5-flash")
+        () => tryInteraction("gemini-2.5-flash-lite")
       ];
 
       let lastErr = null;
+      let lastStatusErr = null;
       for (const attempt of attempts) {
         try {
           const r = await attempt();
@@ -1159,12 +1160,12 @@
             const errJson = JSON.parse(r.rawText);
             detail = errJson?.error?.message || errJson?.message || r.rawText;
           } catch {}
-          lastErr = new Error(`Gemini-Fehler (${r.status}): ${String(detail).slice(0, 180)}`);
-          // Bei Überlastung (503/429) oder nicht gefundenem Modell (404/400) direkt nächstes Modell testen
+          lastStatusErr = new Error(`Gemini-Fehler (${r.status}): ${String(detail).slice(0, 180)}`);
+          lastErr = lastStatusErr;
           if ([400, 404, 429, 500, 503].includes(r.status)) continue;
-          throw lastErr;
+          throw lastStatusErr;
         } catch (e) {
-          lastErr = e;
+          lastErr = lastStatusErr || e;
         }
       }
       throw lastErr || new Error("Gemini-Anfrage fehlgeschlagen.");
