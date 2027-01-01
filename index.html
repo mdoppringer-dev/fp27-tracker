@@ -1079,42 +1079,6 @@
       const key = (localStorage.getItem(API_KEY_STORAGE) || "").trim();
       if (!key) throw new Error("Bitte zuerst Gemini API-Key in den Einstellungen hinterlegen.");
 
-      // Neues Format für AQ.-Schlüssel (/v1beta/interactions + x-goog-api-key)
-      let inputPayload = prompt;
-      if (images.length > 0) {
-        const parts = [{ type: "text", text: prompt }];
-        images.forEach(u => {
-          const m = u.match(/^data:(.*?);base64,(.*)$/);
-          if (m) parts.push({ type: "image", mime_type: m[1], data: m[2] });
-        });
-        inputPayload = parts;
-      }
-
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": key
-        },
-        body: JSON.stringify({
-          model: "gemini-4-hydrogen",
-          input: inputPayload
-        })
-      });
-
-      const rawText = await res.text();
-      if (!res.ok) {
-        let detail = rawText;
-        try {
-          const errJson = JSON.parse(rawText);
-          detail = errJson?.error?.message || errJson?.message || rawText;
-        } catch {}
-        throw new Error(`Gemini-Fehler (${res.status}): ${String(detail).slice(0, 180)}`);
-      }
-
-      let data = {};
-      try { data = JSON.parse(rawText); } catch { return rawText || "Keine Antwort erhalten."; }
-
       // Universelle Auswertung der Interactions-Antwort
       const extractText = (obj) => {
         if (!obj) return "";
@@ -1137,9 +1101,73 @@
         return "";
       };
 
-      const found = extractText(data);
-      if (found) return found;
-      return "Rohantwort: " + rawText.slice(0, 300);
+      // Primär: /v1beta/interactions mit gemini-4-hydrogen
+      let inputPayload = prompt;
+      if (images.length > 0) {
+        const parts = [{ type: "text", text: prompt }];
+        images.forEach(u => {
+          const m = u.match(/^data:(.*?);base64,(.*)$/);
+          if (m) parts.push({ type: "image", mime_type: m[1], data: m[2] });
+        });
+        inputPayload = parts;
+      }
+
+      const tryInteraction = async (modelName) => {
+        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({ model: modelName, input: inputPayload })
+        });
+        const rawText = await res.text();
+        return { ok: res.ok, status: res.status, rawText };
+      };
+
+      const tryGenerateContent = async (modelName) => {
+        const parts = [{ text: prompt }];
+        images.forEach(u => {
+          const m = u.match(/^data:(.*?);base64,(.*)$/);
+          if (m) parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+        });
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({ contents: [{ parts }] })
+        });
+        const rawText = await res.text();
+        return { ok: res.ok, status: res.status, rawText };
+      };
+
+      const attempts = [
+        () => tryInteraction("gemini-4-hydrogen"),
+        () => tryInteraction("gemini-2.5-flash"),
+        () => tryGenerateContent("gemini-2.5-flash")
+      ];
+
+      let lastErr = null;
+      for (const attempt of attempts) {
+        try {
+          const r = await attempt();
+          if (r.ok) {
+            let data = {};
+            try { data = JSON.parse(r.rawText); } catch { return r.rawText || "Keine Antwort erhalten."; }
+            const found = extractText(data);
+            if (found) return found;
+            return "Rohantwort: " + r.rawText.slice(0, 300);
+          }
+          let detail = r.rawText;
+          try {
+            const errJson = JSON.parse(r.rawText);
+            detail = errJson?.error?.message || errJson?.message || r.rawText;
+          } catch {}
+          lastErr = new Error(`Gemini-Fehler (${r.status}): ${String(detail).slice(0, 180)}`);
+          // Bei Überlastung (503/429) oder nicht gefundenem Modell (404/400) direkt nächstes Modell testen
+          if ([400, 404, 429, 500, 503].includes(r.status)) continue;
+          throw lastErr;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      throw lastErr || new Error("Gemini-Anfrage fehlgeschlagen.");
     }
 
     function buildSafeContext() {
