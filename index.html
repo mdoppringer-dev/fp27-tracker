@@ -782,10 +782,11 @@
         <div class="eyebrow" style="margin-bottom:6px;">Favoriten</div>
         <div class="pills" id="favMealsRow"></div>
         <div class="fg"><label>Beschreibung</label><input type="text" id="mealText" placeholder="z. B. 250g Skyr mit Beeren" /></div>
-        <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
           <button class="btn btn-sm" id="btnGeminiMeal" style="flex:1;">Mit Gemini schätzen</button>
           <label class="btn btn-sm" style="cursor:pointer;">Foto<input type="file" id="mealPhotoInput" accept="image/*" class="hidden" /></label>
         </div>
+        <div id="mealAiStatus" class="row-meta hidden" style="margin-bottom:10px; color:var(--sage);"></div>
         <div class="grid-2 fg"><div><label>kcal</label><input type="number" id="mealKcal" placeholder="0" /></div><div><label>Protein (g)</label><input type="number" id="mealProt" placeholder="0" /></div></div>
         <div class="grid-2 fg"><div><label>Carbs (g)</label><input type="number" id="mealCarb" placeholder="0" /></div><div><label>Fett (g)</label><input type="number" id="mealFat" placeholder="0" /></div></div>
         <div style="display:flex; gap:8px;"><button class="btn btn-sm" id="btnSaveFavMeal">+ Favorit</button><button class="btn btn-primary" id="btnAddMeal" style="flex:1;">Eintragen</button></div>
@@ -1138,9 +1139,9 @@
       };
 
       const attempts = [
-        () => tryInteraction("gemini-4-hydrogen"),
         () => tryInteraction("gemini-3.5-flash"),
-        () => tryInteraction("gemini-3.5-flash-lite")
+        () => tryInteraction("gemini-3.5-flash-lite"),
+        () => tryInteraction("gemini-4-hydrogen")
       ];
 
       let lastErr = null;
@@ -1214,17 +1215,49 @@
     document.getElementById("btnAddMeal").onclick = () => { getDay().meals.push({ name: document.getElementById("mealText").value.trim() || "Mahlzeit", kcal: parseNum(document.getElementById("mealKcal").value), protein: parseNum(document.getElementById("mealProt").value), carbs: parseNum(document.getElementById("mealCarb").value), fat: parseNum(document.getElementById("mealFat").value) }); saveState(); renderToday(); closeModal("modalAdd"); ["mealText","mealKcal","mealProt","mealCarb","mealFat"].forEach(id => document.getElementById(id).value = ""); };
 
     async function estimateMealWithGemini(promptText, images = []) {
-      showToast("Schätze Nährwerte …");
-      const reply = await callGemini(promptText + ' Antworte NUR als JSON: {"name":"Kurzer Name","kcal":0,"protein":0,"carbs":0,"fat":0}', images);
-      const m = reply.match(/\{[\s\S]*?\}/); if (!m) throw new Error("Konnte Werte nicht auslesen.");
-      const j = JSON.parse(m[0]);
-      if (j.name && !document.getElementById("mealText").value.trim()) document.getElementById("mealText").value = j.name;
-      document.getElementById("mealKcal").value = Math.round(j.kcal || 0); document.getElementById("mealProt").value = Math.round(j.protein || 0);
-      document.getElementById("mealCarb").value = Math.round(j.carbs || 0); document.getElementById("mealFat").value = Math.round(j.fat || 0);
-      showToast("Werte ausgefüllt.");
+      const btn = document.getElementById("btnGeminiMeal");
+      const status = document.getElementById("mealAiStatus");
+      status.classList.remove("hidden");
+      status.style.color = "var(--sage)";
+      status.textContent = "Schätze Nährwerte mit Gemini …";
+      btn.disabled = true;
+      btn.textContent = "Lädt …";
+      try {
+        const reply = await callGemini(
+          promptText + ' Antworte ausschließlich als valides JSON ohne Markdown: {"name":"Kurzer Name","kcal":0,"protein":0,"carbs":0,"fat":0}',
+          images
+        );
+        const clean = reply.replace(/```json/gi, "").replace(/```/g, "").trim();
+        const m = clean.match(/\{[\s\S]*?\}/);
+        if (!m) throw new Error("Antwort nicht lesbar: " + clean.slice(0, 120));
+        const j = JSON.parse(m[0]);
+        if (j.name && !document.getElementById("mealText").value.trim()) document.getElementById("mealText").value = j.name;
+        document.getElementById("mealKcal").value = Math.round(parseNum(j.kcal));
+        document.getElementById("mealProt").value = Math.round(parseNum(j.protein));
+        document.getElementById("mealCarb").value = Math.round(parseNum(j.carbs));
+        document.getElementById("mealFat").value = Math.round(parseNum(j.fat));
+        status.textContent = "Werte übernommen – kurz prüfen und eintragen.";
+        showToast("Werte ausgefüllt.");
+      } catch (e) {
+        status.style.color = "var(--rose)";
+        status.textContent = e.message || "Schätzung fehlgeschlagen.";
+        showToast(e.message || "Schätzung fehlgeschlagen.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Mit Gemini schätzen";
+      }
     }
-    document.getElementById("btnGeminiMeal").onclick = async () => { const t = document.getElementById("mealText").value.trim(); if (!t) return showToast("Bitte kurz beschreiben."); try { await estimateMealWithGemini(`Schätze Kalorien und Makros für: "${t}".`); } catch (e) { showToast(e.message); } };
-    document.getElementById("mealPhotoInput").onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { await estimateMealWithGemini("Schätze Kalorien und Makros dieser Mahlzeit.", [r.result]); } catch (err) { showToast(err.message); } }; r.readAsDataURL(f); };
+    document.getElementById("btnGeminiMeal").onclick = () => {
+      const t = document.getElementById("mealText").value.trim();
+      if (!t) return showToast("Bitte kurz beschreiben.");
+      estimateMealWithGemini(`Schätze Kalorien und Makros für: "${t}".`);
+    };
+    document.getElementById("mealPhotoInput").onchange = e => {
+      const f = e.target.files[0]; if (!f) return;
+      const r = new FileReader();
+      r.onload = () => estimateMealWithGemini("Schätze Kalorien und Makros dieser Mahlzeit.", [r.result]);
+      r.readAsDataURL(f);
+    };
 
     document.getElementById("sportType").onchange = e => { const t = e.target.value, sd = !["Krafttraining","Sonstiges"].includes(t); document.getElementById("sportDistWrap").classList.toggle("hidden", !sd); document.getElementById("sportDistLabel").textContent = t === "Schwimmen" ? "Distanz (Meter)" : "Distanz (km)"; };
     document.getElementById("btnAddSport").onclick = () => {
