@@ -792,11 +792,11 @@
         <div style="display:flex; gap:8px;"><button class="btn btn-sm" id="btnSaveFavMeal">+ Favorit</button><button class="btn btn-primary" id="btnAddMeal" style="flex:1;">Eintragen</button></div>
       </div>
       <div id="formSport" class="hidden">
-        <div class="fg"><label>Sportart</label><select id="sportType"><option value="Laufen">Laufen</option><option value="Radfahren">Radfahren</option><option value="Gehen / Wandern">Gehen / Wandern</option><option value="Schwimmen">Schwimmen</option><option value="Krafttraining">Krafttraining</option><option value="Sonstiges">Sonstiges</option></select></div>
+        <div class="fg"><label>Sportart</label><select id="sportType"><option value="Laufen">Laufen</option><option value="E-Bike (Outdoor)">E-Bike (Outdoor)</option><option value="Ergometer (Indoor)">Ergometer (Indoor)</option><option value="Gehen / Wandern">Gehen / Wandern</option><option value="Schwimmen">Schwimmen</option><option value="Krafttraining">Krafttraining</option><option value="Sonstiges">Sonstiges</option></select></div>
         <div class="grid-2 fg"><div><label>Dauer (Min.)</label><input type="number" id="sportMin" placeholder="45" /></div><div><label>kcal (leer = auto)</label><input type="number" id="sportKcal" placeholder="auto" /></div></div>
         <div id="sportDistWrap">
           <div class="fg"><label id="sportDistLabel">Distanz (km)</label><input type="text" inputmode="decimal" id="sportDist" placeholder="z. B. 5,0" /></div>
-          <div class="fg"><label>Strecke (optional)</label><input type="text" id="sportRoute" placeholder="z. B. Hausrunde" list="routesDatalist" /><datalist id="routesDatalist"></datalist></div>
+          <div class="fg" id="sportRouteWrap"><label>Strecke (optional)</label><input type="text" id="sportRoute" placeholder="z. B. Hausrunde" list="routesDatalist" /><datalist id="routesDatalist"></datalist></div>
         </div>
         <button class="btn btn-primary" id="btnAddSport">Speichern</button>
       </div>
@@ -838,7 +838,7 @@
     const STORAGE_KEY = "fitpulse_liquid_v3";
     const API_KEY_STORAGE = "fitpulse_gemini_key";
     const MONTHS_DE = ["Jänner","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
-    const KCAL_PER_MIN = { "Laufen": 10.5, "Radfahren": 8.0, "Schwimmen": 9.0, "Gehen / Wandern": 5.0, "Krafttraining": 6.5, "Sonstiges": 6.0 };
+    const KCAL_PER_MIN = { "Laufen": 10.5, "E-Bike (Outdoor)": 5.0, "Ergometer (Indoor)": 7.5, "Radfahren": 8.0, "Schwimmen": 9.0, "Gehen / Wandern": 5.0, "Krafttraining": 6.5, "Sonstiges": 6.0 };
 
     const esc = s => String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
     const fmtDateKey = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -982,7 +982,7 @@
     function calcPace(s) {
       if (!s.dist || !s.minutes || s.minutes <= 0 || s.dist <= 0) return "";
       if (s.type === "Schwimmen") { const sec = (s.minutes * 60) / (s.dist / 100); return `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}/100m`; }
-      if (s.type === "Radfahren") return `${(s.dist / (s.minutes / 60)).toFixed(1).replace(".", ",")} km/h`;
+      if (["Radfahren", "E-Bike (Outdoor)", "Ergometer (Indoor)"].includes(s.type)) return `${(s.dist / (s.minutes / 60)).toFixed(1).replace(".", ",")} km/h`;
       const sec = (s.minutes * 60) / s.dist; return `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}/km`;
     }
 
@@ -993,7 +993,7 @@
       const doy = Math.max(1, Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0)) / 86400000));
       document.getElementById("goalsProgress").innerHTML = [
         { lbl: "Laufen", val: y27.filter(s => s.type === "Laufen").reduce((sum, s) => sum + (s.dist || 0), 0), target: g.run, base: b.run, unit: "km" },
-        { lbl: "Radfahren", val: y27.filter(s => s.type === "Radfahren").reduce((sum, s) => sum + (s.dist || 0), 0), target: g.bike, base: b.bike, unit: "km" },
+        { lbl: "Radfahren", val: y27.filter(s => ["Radfahren", "E-Bike (Outdoor)", "Ergometer (Indoor)"].includes(s.type)).reduce((sum, s) => sum + (s.dist || 0), 0), target: g.bike, base: b.bike, unit: "km" },
         { lbl: "Schwimmen", val: y27.filter(s => s.type === "Schwimmen").reduce((sum, s) => sum + (s.dist || 0), 0), target: g.swim, base: b.swim, unit: "m" }
       ].map(x => {
         const diff = Math.round(x.val - (x.base / 365) * doy);
@@ -1001,11 +1001,11 @@
       }).join("");
       const routes = {};
       all.filter(s => s.route && s.dist > 0 && s.minutes > 0).forEach(s => {
-        const k = `${s.type}:${s.route.trim().toLowerCase()}`, rate = s.type === "Radfahren" ? -(s.dist / s.minutes) : (s.minutes / s.dist);
+        const k = `${s.type}:${s.route.trim().toLowerCase()}`, rate = ["Radfahren", "E-Bike (Outdoor)", "Ergometer (Indoor)"].includes(s.type) ? -(s.dist / s.minutes) : (s.minutes / s.dist);
         if (!routes[k] || rate < routes[k].rate) routes[k] = { ...s, rate };
       });
       document.getElementById("routesList").innerHTML = Object.values(routes).map(r => `<div class="row"><div><div class="row-title">${esc(r.route)} <span class="badge">Bestzeit</span></div><div class="row-meta">${esc(r.type)} · ${r.date} · ${calcPace(r)}</div></div></div>`).join("") || '<div class="row-meta">Noch keine benannten Strecken.</div>';
-      const types = ["Alle", "Laufen", "Radfahren", "Schwimmen", "Gehen / Wandern", "Krafttraining"];
+      const types = ["Alle", "Laufen", "E-Bike (Outdoor)", "Ergometer (Indoor)", "Schwimmen", "Gehen / Wandern", "Krafttraining"];
       document.getElementById("sportFilterPills").innerHTML = types.map(t => `<button class="pill ${sportFilter === t ? "active" : ""}" onclick="sportFilter='${t}'; renderSport();">${t}</button>`).join("");
       const flt = sportFilter === "Alle" ? all : all.filter(s => s.type === sportFilter);
       document.getElementById("sportHistory").innerHTML = flt.slice(0, 15).map(s => `<div class="row"><div><div class="row-title">${esc(s.type)}${s.route ? " · " + esc(s.route) : ""}</div><div class="row-meta">${s.date} · ${s.minutes} Min.${s.dist ? " · " + s.dist + (s.type === "Schwimmen" ? " m" : " km") : ""}${calcPace(s) ? " · " + calcPace(s) : ""}</div></div><div class="row-meta">${Math.round(s.kcal)} kcal</div></div>`).join("") || '<div class="row-meta">Keine Einheiten.</div>';
@@ -1259,12 +1259,12 @@
       r.readAsDataURL(f);
     };
 
-    document.getElementById("sportType").onchange = e => { const t = e.target.value, sd = !["Krafttraining","Sonstiges"].includes(t); document.getElementById("sportDistWrap").classList.toggle("hidden", !sd); document.getElementById("sportDistLabel").textContent = t === "Schwimmen" ? "Distanz (Meter)" : "Distanz (km)"; };
+    document.getElementById("sportType").onchange = e => { const t = e.target.value, sd = !["Krafttraining","Sonstiges"].includes(t); document.getElementById("sportDistWrap").classList.toggle("hidden", !sd); document.getElementById("sportRouteWrap").classList.toggle("hidden", t === "Ergometer (Indoor)"); document.getElementById("sportDistLabel").textContent = t === "Schwimmen" ? "Distanz (Meter)" : "Distanz (km)"; };
     document.getElementById("btnAddSport").onclick = () => {
       const type = document.getElementById("sportType").value, minutes = parseNum(document.getElementById("sportMin").value);
       if (minutes <= 0) return showToast("Bitte Dauer angeben.");
       const ki = parseNum(document.getElementById("sportKcal").value), kcal = ki > 0 ? ki : Math.round(minutes * (KCAL_PER_MIN[type] || 6));
-      const dist = ["Krafttraining","Sonstiges"].includes(type) ? 0 : parseNum(document.getElementById("sportDist").value), route = document.getElementById("sportRoute").value.trim();
+      const dist = ["Krafttraining","Sonstiges"].includes(type) ? 0 : parseNum(document.getElementById("sportDist").value), route = type === "Ergometer (Indoor)" ? "" : document.getElementById("sportRoute").value.trim();
       getDay().sports.push({ type, minutes, kcal, dist, route }); saveState(); renderToday(); closeModal("modalAdd"); ["sportMin","sportKcal","sportDist","sportRoute"].forEach(id => document.getElementById(id).value = "");
     };
 
